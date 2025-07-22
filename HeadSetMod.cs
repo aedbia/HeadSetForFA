@@ -1,4 +1,4 @@
-﻿using ABEasyLib;
+﻿using ABEasyLib.ABExtensions;
 using FacialAnimation;
 using RimWorld;
 using System;
@@ -14,10 +14,10 @@ namespace HeadSetForFA
     {
         public static HSMSetting setting;
         private static Vector2 ScrollPosition0 = Vector2.zero;
-        private string search = "";
-        private static List<ABEasyUtility.ScrollViewContent> settingsContent = new List<ABEasyUtility.ScrollViewContent>();
-        private bool isFliter = false;
-        private static List<ABEasyUtility.ScrollViewContent> fliters = new List<ABEasyUtility.ScrollViewContent>();
+        private static List<ScrollViewContent> settingsContent = new List<ScrollViewContent>();
+        private static List<ScrollViewContent> fliters = new List<ScrollViewContent>();
+        private static readonly QuickSearchWidget quickSearch = new QuickSearchWidget();
+        private bool fliter = true;
         public HeadSetMod(ModContentPack content) : base(content)
         {
             setting = GetSettings<HSMSetting>();
@@ -71,14 +71,7 @@ namespace HeadSetForFA
         public override void DoSettingsWindowContents(Rect inRect)
         {
             Rect rect0 = inRect.TopPart(0.04f);
-            Rect sl = new Rect(rect0.x, rect0.y, rect0.height, rect0.height);
-            Rect el = new Rect(rect0.x + rect0.height + 5f, rect0.y, rect0.width / 2 - rect0.height - 10f, rect0.height);
-            search = TextArea(el, search);
-            if (ButtonImage(sl, TexButton.SearchButton))
-            {
-                isFliter = true;
-                GUI.DrawTexture(sl, TexButton.SearchButton);
-            }
+            quickSearch.OnGUI(rect0.LeftHalf(), () => fliter = true, () => fliter = true);
             CheckboxLabeled(rect0.RightHalf(), "Enable_For_Not_Colonist".Translate(), ref HSMSetting.EnableForNotColonist);
             Rect rect1 = inRect.BottomPart(0.95f);
             DrawWindowBackground(rect1);
@@ -89,7 +82,7 @@ namespace HeadSetForFA
             }
             if (settingsContent == null)
             {
-                settingsContent = new List<ABEasyUtility.ScrollViewContent>();
+                settingsContent = new List<ScrollViewContent>();
             }
             for (int a = 0; a < HSMCache.FARaceList.Count; a++)
             {
@@ -99,21 +92,21 @@ namespace HeadSetForFA
                     settingsContent.Add(new SettingsUnit(outRect.width, outRect.height / 2f, outRect.height / 20f, race));
                 }
             }
-            if (search.NullOrEmpty())
+            if (fliter)
             {
-                fliters = settingsContent;
+                fliters = settingsContent.Where(s => quickSearch.filter.Matches(s.displayName)).ToList();
+            }
+            if (fliters.Count != 0)
+            {
+                quickSearch.noResultsMatched = false;
+                if (HSMSetting.datas != null)
+                {
+                    ABWidgetsExtensions.DrawScrollPanel(outRect, fliters, ref ScrollPosition0);
+                }
             }
             else
-            if (settingsContent.Count != 0 && isFliter)
             {
-                SettingsUnit.fliter = true;
-                fliters = settingsContent.Where(s => s.Id.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) != -1).ToList();
-                SettingsUnit.fliter = false;
-                isFliter = false;
-            }
-            if (fliters.Count != 0 && HSMSetting.datas != null)
-            {
-                ABEasyUtility.DrawScrollPanel(outRect, fliters, ref ScrollPosition0);
+                quickSearch.noResultsMatched = true;
             }
 
         }
@@ -123,11 +116,9 @@ namespace HeadSetForFA
             return Content.Name;
         }
     }
-    public class SettingsUnit : ABEasyUtility.ScrollViewContent
+    public class SettingsUnit : ScrollViewContent
     {
-        public static bool fliter = false;
         private bool fold = true;
-        public string raceName;
         private readonly ThingDef raceDef;
         private float floatHight = 0;
         private float unitHight;
@@ -137,20 +128,6 @@ namespace HeadSetForFA
         private static Color WindowBGBorderColor = new ColorInt(97, 108, 122).ToColor;
         private Dictionary<string, DrawDataSetting> ownDatas = new Dictionary<string, DrawDataSetting>();
         private string unfoldStr = "";
-        public override string Id
-        {
-            get
-            {
-                if (fliter)
-                {
-                    return raceName;
-                }
-                else
-                {
-                    return base.Id;
-                }
-            }
-        }
         public override float Height
         {
             get
@@ -170,10 +147,9 @@ namespace HeadSetForFA
                 }
             }
         }
-        public SettingsUnit(float width, float height, float foldHeight, ThingDef raceDef) : base(width, height, raceDef.defName)
+        public SettingsUnit(float width, float height, float foldHeight, ThingDef raceDef) : base(width, height, raceDef.defName, raceDef.label)
         {
             this.raceDef = raceDef;
-            raceName = raceDef.label;
             unitHight = foldHeight;
         }
 
@@ -182,7 +158,7 @@ namespace HeadSetForFA
             Rect rect0 = new Rect(inRect.x, inRect.y, inRect.width, unitHight);
             DrawBoxSolid(rect0, WindowBGBorderColor);
             DrawBox(inRect);
-            GUI.Label(rect0, raceName + " defName[" + Id + "]", HSMCache.TextStyle);
+            GUI.Label(rect0, displayName + " defName[" + Id + "]", HSMCache.TextStyle);
             GUI.DrawTexture(new Rect(rect0.x + rect0.width - unitHight, rect0.y, unitHight, unitHight), fold ? TexButton.ReorderDown : TexButton.ReorderUp);
             float lh = 0;
             if (ButtonInvisible(rect0))
@@ -311,7 +287,7 @@ namespace HeadSetForFA
                 Rect bl = new Rect(rect0.x + rect0.width - rect0.height - 5f, rect0.y, rect0.height, rect0.height);
                 GUI.DrawTexture(bl, fold ? TexButton.ReorderDown : TexButton.ReorderUp);
                 rect0.x += 5f;
-                string text = BaseOffsetAndScale ? "(HairBaseOffsetAndSize)".Translate().RawText : "";
+                string text = BaseOffsetAndScale ? "HairBaseOffsetAndSize".Translate().RawText : "";
                 Label(rect0, label + text);
                 rect0.x -= 5f;
                 if (ButtonInvisible(rect0))
@@ -656,8 +632,8 @@ namespace HeadSetForFA
                 if (!EnableForNotColonist && !pawn.IsColonist)
                 {
                     return false;
-                }
-                if (pawn.gender == Gender.Male && EnableForMale)
+                }                
+                if (pawn.gender == Gender.Male&& FacialAnimationMod.Settings.EnableMaleDrawing && EnableForMale)
                 {
                     if (!enableOffsetOrSize)
                     {
@@ -669,7 +645,7 @@ namespace HeadSetForFA
                     }
                 }
                 else
-                if (pawn.gender == Gender.Female && EnableForFemale)
+                if (pawn.gender == Gender.Female&& FacialAnimationMod.Settings.EnableFemaleDrawing && EnableForFemale)
                 {
                     if (!enableOffsetOrSize)
                     {
@@ -681,7 +657,7 @@ namespace HeadSetForFA
                     }
                 }
                 else
-                if (pawn.gender == Gender.None && EnableForNone)
+                if (pawn.gender == Gender.None&& FacialAnimationMod.Settings.EnableMaleDrawing && EnableForNone)
                 {
                     if (!enableOffsetOrSize)
                     {
