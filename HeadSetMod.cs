@@ -1,4 +1,5 @@
-﻿using ABEasyLib.ABExtensions;
+﻿using ABEasyLib;
+using ABEasyLib.ABExtensions;
 using FacialAnimation;
 using RimWorld;
 using System;
@@ -13,11 +14,8 @@ namespace HeadSetForFA
     public class HeadSetMod : Mod
     {
         public static HSMSetting setting;
-        private static Vector2 ScrollPosition0 = Vector2.zero;
-        private static List<ScrollViewContent> settingsContent = new List<ScrollViewContent>();
-        private static List<ScrollViewContent> fliters = new List<ScrollViewContent>();
-        private static readonly QuickSearchWidget quickSearch = new QuickSearchWidget();
-        private bool fliter = true;
+        private static ScrollViewWidgets<SettingsUnit> settingsContent;
+        private static readonly QuickSearchWidget quickSearch = new();
         public HeadSetMod(ModContentPack content) : base(content)
         {
             setting = GetSettings<HSMSetting>();
@@ -71,7 +69,7 @@ namespace HeadSetForFA
         public override void DoSettingsWindowContents(Rect inRect)
         {
             Rect rect0 = inRect.TopPart(0.04f);
-            quickSearch.OnGUI(rect0.LeftHalf(), () => fliter = true, () => fliter = true);
+            quickSearch.OnGUI(rect0.LeftHalf(), () => settingsContent.NotifyUnitsChange(), () => settingsContent.NotifyUnitsChange());
             CheckboxLabeled(rect0.RightHalf(), "Enable_For_Not_Colonist".Translate(), ref HSMSetting.EnableForNotColonist);
             Rect rect1 = inRect.BottomPart(0.95f);
             DrawWindowBackground(rect1);
@@ -82,32 +80,25 @@ namespace HeadSetForFA
             }
             if (settingsContent == null)
             {
-                settingsContent = new List<ScrollViewContent>();
-            }
-            for (int a = 0; a < HSMCache.FARaceList.Count; a++)
-            {
-                ThingDef race = HSMCache.FARaceList[a];
-                if (!settingsContent.ContainsAny(b => b.Id == race.defName))
+                settingsContent = new([.. HSMCache.FARaceList.DistinctBy(a => a.defName).Select(a => new SettingsUnit(outRect.width, outRect.height / 20f, a))], 
+                    delegate (SettingsUnit unit)
                 {
-                    settingsContent.Add(new SettingsUnit(outRect.width, outRect.height / 2f, outRect.height / 20f, race));
-                }
+                    return quickSearch.filter.Matches(unit.Title);
+                });                
             }
-            if (fliter)
-            {
-                fliters = settingsContent.Where(s => quickSearch.filter.Matches(s.displayName)).ToList();
-            }
-            if (fliters.Count != 0)
+            settingsContent.Draw(outRect);
+            /*if (fliters.Count != 0)
             {
                 quickSearch.noResultsMatched = false;
                 if (HSMSetting.datas != null)
                 {
-                    ABWidgetsExtensions.DrawScrollPanel(outRect, fliters, ref ScrollPosition0);
+                    ABGuiExtensions.draw(outRect, fliters, ref ScrollPosition0);
                 }
             }
             else
             {
                 quickSearch.noResultsMatched = true;
-            }
+            }*/
 
         }
 
@@ -116,7 +107,7 @@ namespace HeadSetForFA
             return Content.Name;
         }
     }
-    public class SettingsUnit : ScrollViewContent
+    public class SettingsUnit : ICullScrollViewUnit
     {
         private bool fold = true;
         private readonly ThingDef raceDef;
@@ -127,8 +118,11 @@ namespace HeadSetForFA
         public static readonly string noAge = "noAge";
         private static Color WindowBGBorderColor = new ColorInt(97, 108, 122).ToColor;
         private Dictionary<string, DrawDataSetting> ownDatas = new Dictionary<string, DrawDataSetting>();
+
+        public string Title => raceDef.label;
+        public string DefName => raceDef.defName;
         private string unfoldStr = "";
-        public override float Height
+        public float Height
         {
             get
             {
@@ -140,25 +134,24 @@ namespace HeadSetForFA
                 {
                     return floatHight;
                 }
-
                 else
                 {
-                    return base.Height;
+                    return 90f;
                 }
             }
         }
-        public SettingsUnit(float width, float height, float foldHeight, ThingDef raceDef) : base(width, height, raceDef.defName, raceDef.label)
+        public SettingsUnit(float width, float foldHeight, ThingDef raceDef)
         {
             this.raceDef = raceDef;
             unitHight = foldHeight;
         }
 
-        public override void DrawContect(Rect inRect)
+        public void Draw(Rect inRect)
         {
             Rect rect0 = new Rect(inRect.x, inRect.y, inRect.width, unitHight);
             DrawBoxSolid(rect0, WindowBGBorderColor);
             DrawBox(inRect);
-            GUI.Label(rect0, displayName + " defName[" + Id + "]", HSMCache.TextStyle);
+            GUI.Label(rect0, Title + " defName[" + DefName + "]", HSMCache.TextStyle);
             GUI.DrawTexture(new Rect(rect0.x + rect0.width - unitHight, rect0.y, unitHight, unitHight), fold ? TexButton.ReorderDown : TexButton.ReorderUp);
             float lh = 0;
             if (ButtonInvisible(rect0))
@@ -176,11 +169,18 @@ namespace HeadSetForFA
                 HSMSetting.datas.Remove(raceDef.defName);
             }
             Rect cr = rect1.RightPart(0.65f);
-            CheckboxLabeled(cr.RightHalf(), "Xeno_Mode".Translate(), ref enableXeno);
+            if (ModsConfig.AnomalyActive)
+            {
+                CheckboxLabeled(cr.RightHalf(), "Xeno_Mode".Translate(), ref enableXeno);
+            }
+            else
+            {
+                enableXeno = false;
+            }
             CheckboxLabeled(cr.LeftHalf(), "BaseHairSettings".Translate(), ref BaseSetting);
             HSMSetting.CheckSettingData(raceDef);
             DrawLineVertical(inRect.x + 5, inRect.y + rect0.height, inRect.height - rect0.height);
-            if (HSMSetting.datas.TryGetValue(Id, out Dictionary<string, HSMSetting.HSMData> ageDatas))
+            if (HSMSetting.datas.TryGetValue(DefName, out Dictionary<string, HSMSetting.HSMData> ageDatas))
             {
                 rect1.y += rect1.height + 5f;
                 lh += rect0.height + 5f;
@@ -270,7 +270,7 @@ namespace HeadSetForFA
             }
             else
             {
-                HSMSetting.datas.Add(Id, new Dictionary<string, HSMSetting.HSMData>());
+                HSMSetting.datas.Add(DefName, new Dictionary<string, HSMSetting.HSMData>());
             }
         }
 
@@ -632,8 +632,8 @@ namespace HeadSetForFA
                 if (!EnableForNotColonist && !pawn.IsColonist)
                 {
                     return false;
-                }                
-                if (pawn.gender == Gender.Male&& FacialAnimationMod.Settings.EnableMaleDrawing && EnableForMale)
+                }
+                if (pawn.gender == Gender.Male && FacialAnimationMod.Settings.EnableMaleDrawing && EnableForMale)
                 {
                     if (!enableOffsetOrSize)
                     {
@@ -645,7 +645,7 @@ namespace HeadSetForFA
                     }
                 }
                 else
-                if (pawn.gender == Gender.Female&& FacialAnimationMod.Settings.EnableFemaleDrawing && EnableForFemale)
+                if (pawn.gender == Gender.Female && FacialAnimationMod.Settings.EnableFemaleDrawing && EnableForFemale)
                 {
                     if (!enableOffsetOrSize)
                     {
@@ -657,7 +657,7 @@ namespace HeadSetForFA
                     }
                 }
                 else
-                if (pawn.gender == Gender.None&& FacialAnimationMod.Settings.EnableMaleDrawing && EnableForNone)
+                if (pawn.gender == Gender.None && FacialAnimationMod.Settings.EnableMaleDrawing && EnableForNone)
                 {
                     if (!enableOffsetOrSize)
                     {
